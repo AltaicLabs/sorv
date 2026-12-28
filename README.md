@@ -7,26 +7,26 @@ Zero-setup local network HTTP server for rendering Markdown files as clean HTML 
 ### With `uv` (recommended)
 
 ```bash
-uv tool install .
-```
-
-Editable install during development:
-
-```bash
-uv tool install --editable .
+uv tool install git+https://github.com/AltaicLabs/sorv.git
 ```
 
 Run once without installing:
 
 ```bash
-uvx --from . sörv /path/to/folder
+uvx --from git+https://github.com/AltaicLabs/sorv.git sörv /path/to/folder
 ```
 
 ### With `pip`
 
 ```bash
-pip install .
-# or editable:
+pip install git+https://github.com/AltaicLabs/sorv.git
+```
+
+### From a local checkout
+
+```bash
+uv tool install --editable .
+# or:
 pip install -e .
 ```
 
