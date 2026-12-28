@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import html
 import mimetypes
 import os
 import posixpath
 import re
 import socket
+import sys
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +21,7 @@ import markdown
 from pygments.formatters import HtmlFormatter
 
 MARKDOWN_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd"}
+MAX_PORT_ATTEMPTS = 10
 
 LIGHT_PYGMENTS = HtmlFormatter(style="default", nowrap=False).get_style_defs(".codehilite")
 DARK_PYGMENTS = HtmlFormatter(style="monokai", nowrap=False).get_style_defs(
@@ -1208,28 +1211,90 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def bind_server(
+    host: str,
+    start_port: int,
+    handler: type[BaseHTTPRequestHandler],
+    max_attempts: int = MAX_PORT_ATTEMPTS,
+) -> tuple[ThreadingHTTPServer, int]:
+    """Bind to start_port, trying subsequent ports up to max_attempts times if busy."""
+    if not (1 <= start_port <= 65535):
+        raise ValueError(f"Port must be between 1 and 65535 (got {start_port}).")
+
+    tried: list[int] = []
+    for offset in range(max_attempts):
+        port = start_port + offset
+        if port > 65535:
+            break
+        tried.append(port)
+        try:
+            server = ThreadingHTTPServer((host, port), handler)
+            if offset > 0:
+                print(
+                    f"Note: port {start_port} was in use; using port {port} instead.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return server, port
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                continue
+            if exc.errno == errno.EACCES:
+                print(
+                    f"Error: permission denied to bind {host}:{port}.\n"
+                    "Ports below 1024 require elevated privileges. "
+                    "Choose a higher port with: sörv -p 8080",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
+            print(
+                f"Error: could not bind to {host}:{port} ({exc.strerror or exc}).\n"
+                "Check the address/port and try again, e.g.: sörv -H 0.0.0.0 -p 8080",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+    port_range = f"{tried[0]}–{tried[-1]}" if len(tried) > 1 else str(tried[0])
+    print(
+        f"Error: could not find an available port on {host} after trying "
+        f"{len(tried)} port{'s' if len(tried) != 1 else ''} ({port_range}).\n"
+        "All attempted ports are already in use.\n"
+        "Specify a different port with:\n"
+        "  sörv --port <PORT>   (or: sörv -p <PORT>)",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+
 def main() -> int:
     args = parse_args()
     target = Path(args.path).expanduser().resolve()
     if not target.exists():
-        print(f"Error: path does not exist: {target}")
+        print(f"Error: path does not exist: {target}", file=sys.stderr)
         return 1
 
     handler = make_handler(target, show_hidden=args.all)
-    server = ThreadingHTTPServer((args.host, args.port), handler)
+    try:
+        server, port = bind_server(args.host, args.port, handler)
+    except ValueError as exc:
+        print(
+            f"Error: {exc}\nSpecify a valid port with: sörv --port <PORT>",
+            file=sys.stderr,
+        )
+        return 1
 
     kind = "folder" if target.is_dir() else "file"
-    print(f"Serving {kind} {target} on http://{args.host}:{args.port}/", flush=True)
+    print(f"Serving {kind} {target} on http://{args.host}:{port}/", flush=True)
     if args.host == "0.0.0.0":
         lan_ip = detect_lan_ip()
         if lan_ip:
-            print(f"LAN URL:   http://{lan_ip}:{args.port}/", flush=True)
-        print(f"Local URL: http://localhost:{args.port}/", flush=True)
+            print(f"LAN URL:   http://{lan_ip}:{port}/", flush=True)
+        print(f"Local URL: http://localhost:{port}/", flush=True)
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        print("\nStopped.", flush=True)
     finally:
         server.server_close()
     return 0
