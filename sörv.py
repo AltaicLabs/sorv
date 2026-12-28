@@ -626,6 +626,28 @@ DIR_TEMPLATE = """<!doctype html>
       color: var(--text-muted);
     }}
 
+    th a.sort-link {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      color: inherit;
+      text-decoration: none;
+    }}
+
+    th a.sort-link:hover,
+    th a.sort-link.active {{
+      color: var(--accent);
+    }}
+
+    th.col-size a.sort-link {{
+      justify-content: flex-end;
+    }}
+
+    .sort-arrow {{
+      font-size: 0.75rem;
+      opacity: 0.85;
+    }}
+
     tbody tr:last-child td {{
       border-bottom: none;
     }}
@@ -850,7 +872,14 @@ def render_directory_page(
     root_name: str,
     rel_parts: tuple[str, ...],
     show_hidden: bool,
+    sort_by: str = "mtime",
+    order: str = "desc",
 ) -> bytes:
+    if sort_by not in ("name", "size", "mtime"):
+        sort_by = "mtime"
+    if order not in ("asc", "desc"):
+        order = "asc" if sort_by == "name" else "desc"
+
     entries: list[tuple[bool, str, Path, os.stat_result]] = []
     with os.scandir(dir_path) as it:
         for entry in it:
@@ -861,9 +890,38 @@ def render_directory_page(
                 is_dir = entry.is_dir()
             except OSError:
                 continue
-            entries.append((not is_dir, entry.name.lower(), Path(entry.path), st))
+            entries.append((is_dir, entry.name.lower(), Path(entry.path), st))
 
-    entries.sort(key=lambda item: (item[0], item[1]))
+    reverse = order == "desc"
+    if sort_by == "name":
+        entries.sort(key=lambda item: item[1], reverse=reverse)
+    elif sort_by == "size":
+        entries.sort(key=lambda item: (item[3].st_size, item[1]), reverse=reverse)
+    else:  # mtime
+        entries.sort(key=lambda item: (item[3].st_mtime, item[1]), reverse=reverse)
+
+    # Always keep directories first regardless of active sort column/order.
+    entries.sort(key=lambda item: 0 if item[0] else 1)
+
+    def sort_header(key: str, label: str, css_class: str = "") -> str:
+        is_active = sort_by == key
+        if is_active:
+            next_order = "asc" if order == "desc" else "desc"
+            arrow = "↓" if order == "desc" else "↑"
+            arrow_html = f'<span class="sort-arrow" aria-hidden="true">{arrow}</span>'
+            active_cls = " active"
+            aria_sort = "descending" if order == "desc" else "ascending"
+        else:
+            next_order = "asc" if key == "name" else "desc"
+            arrow_html = ""
+            active_cls = ""
+            aria_sort = "none"
+        th_cls = f' class="{css_class}"' if css_class else ""
+        return (
+            f'<th{th_cls} aria-sort="{aria_sort}">'
+            f'<a class="sort-link{active_cls}" href="?sort={key}&amp;order={next_order}">'
+            f"{label}{arrow_html}</a></th>"
+        )
 
     rows: list[str] = []
     if rel_parts:
@@ -877,8 +935,7 @@ def render_directory_page(
             "</tr>"
         )
 
-    for not_dir, _, item_path, st in entries:
-        is_dir = not not_dir
+    for is_dir, _, item_path, st in entries:
         name = item_path.name
         quoted = urllib.parse.quote(name)
         if is_dir:
@@ -907,17 +964,21 @@ def render_directory_page(
         )
 
     if rows:
+        header_row = (
+            sort_header("name", "Name")
+            + sort_header("size", "Size", "col-size")
+            + sort_header("mtime", "Modified", "col-mtime")
+        )
         content = (
             "<table>"
-            "<thead><tr><th>Name</th><th class=\"col-size\">Size</th>"
-            "<th class=\"col-mtime\">Modified</th></tr></thead>"
+            f"<thead><tr>{header_row}</tr></thead>"
             f"<tbody>{''.join(rows)}</tbody>"
             "</table>"
         )
     else:
         content = '<p class="empty">This folder is empty.</p>'
 
-    dir_count = sum(1 for item in entries if not item[0])
+    dir_count = sum(1 for item in entries if item[0])
     file_count = len(entries) - dir_count
     parts = []
     if dir_count:
@@ -1065,12 +1126,18 @@ def make_handler(target: Path, show_hidden: bool) -> type[BaseHTTPRequestHandler
                     self.send_header("Location", orig_path + "/")
                     self.end_headers()
                     return
+                sort_by = query.get("sort", ["mtime"])[0].lower()
+                order = query.get("order", [""])[0].lower()
+                if not order:
+                    order = "asc" if sort_by == "name" else "desc"
                 try:
                     content = render_directory_page(
                         candidate,
                         root_name=root_name,
                         rel_parts=rel.parts,
                         show_hidden=show_hidden,
+                        sort_by=sort_by,
+                        order=order,
                     )
                 except PermissionError:
                     self.send_error(403, "Permission denied")

@@ -13,19 +13,19 @@ Zero-setup local network HTTP server for rendering Markdown files as clean HTML 
 Serve the current directory:
 
 ```bash
-./sorv.py
+./sörv.py
 ```
 
-Serve a specific folder (shows a directory listing; `.md` files open rendered, other files are served directly to the browser):
+Serve a specific folder (shows a sortable directory listing, defaulting to newest first with folders always on top; `.md` files open rendered, other files are served directly to the browser):
 
 ```bash
-./sorv.py /path/to/folder
+./sörv.py /path/to/folder
 ```
 
 Serve a single Markdown file:
 
 ```bash
-./sorv.py /path/to/file.md
+./sörv.py /path/to/file.md
 ```
 
 ### Options
